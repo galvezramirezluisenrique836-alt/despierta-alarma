@@ -27,7 +27,7 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - name: Compilar
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleDebug --no-daemon || (sleep 45 && gradle assembleDebug --no-daemon) || (sleep 90 && gradle assembleDebug --no-daemon --stacktrace)
 
       - name: Renombrar APK
         run: cp app/build/outputs/apk/debug/app-debug.apk Despierta.apk
