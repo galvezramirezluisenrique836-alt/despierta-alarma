@@ -84,7 +84,7 @@ public class EditActivity extends Activity {
         // Dificultad
         root.addView(Ui.text(this, "Dificultad para apagarla", 14, Ui.MUTED, false), Ui.matchWrap(this, 14));
         RadioGroup dg = new RadioGroup(this);
-        String[] dn = {"Fácil — 1 suma", "Media — 2 cuentas (× o −)", "Difícil — 3 cuentas (× y +)"};
+        String[] dn = {"Fácil — 2 sumas simples (8 + 5)", "Media — 2 cuentas (18 × 4, 215 − 68)", "Difícil — 3 cuentas (27 × 14, 504 ÷ 7, (23 + 31) × 6)"};
         diffButtons = new RadioButton[3];
         for (int i = 0; i < 3; i++) {
             RadioButton rb = new RadioButton(this);

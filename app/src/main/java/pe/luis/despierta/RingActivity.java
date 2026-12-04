@@ -1,6 +1,12 @@
 package pe.luis.despierta;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -12,6 +18,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.Locale;
 
@@ -22,6 +29,8 @@ public class RingActivity extends Activity implements AlarmService.Listener {
     private final StringBuilder typed = new StringBuilder();
     private TextView clock, progress, question, input, spoken;
     private boolean closed;
+    private boolean resumed;
+    private SpeechRecognizer recognizer;
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -89,8 +98,24 @@ public class RingActivity extends Activity implements AlarmService.Listener {
             }
             pad.addView(r);
         }
-        LinearLayout.LayoutParams padLp = Ui.matchWrap(this, 16);
+        LinearLayout.LayoutParams padLp = Ui.matchWrap(this, 12);
         root.addView(pad, padLp);
+
+        Button mic = Ui.button(this, "🎤  Responder hablando", Ui.ACCENT, Ui.BG);
+        mic.setTextSize(20);
+        mic.setOnClickListener(v -> {
+            AlarmService s = AlarmService.instance;
+            if (s == null) {
+                finish();
+                return;
+            }
+            if (!hasMic()) {
+                spoken.setText("Activa el permiso de micrófono en la app");
+                return;
+            }
+            s.requestListen();
+        });
+        root.addView(mic, Ui.matchWrap(this, 10));
 
         setContentView(root);
     }
@@ -98,6 +123,7 @@ public class RingActivity extends Activity implements AlarmService.Listener {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         AlarmService.listener = this;
         if (AlarmService.instance == null) {
             finish();
@@ -110,13 +136,22 @@ public class RingActivity extends Activity implements AlarmService.Listener {
     @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
         handler.removeCallbacks(tick);
+        cancelRecognizer();
     }
 
     @Override
     protected void onDestroy() {
         if (AlarmService.listener == this) AlarmService.listener = null;
         handler.removeCallbacksAndMessages(null);
+        if (recognizer != null) {
+            try {
+                recognizer.destroy();
+            } catch (Exception ignored) {
+            }
+            recognizer = null;
+        }
         super.onDestroy();
     }
 
@@ -144,24 +179,136 @@ public class RingActivity extends Activity implements AlarmService.Listener {
                 return;
             }
             typed.setLength(0);
-            int res = s.submit(value);
-            if (res == 0) {
-                input.setTextColor(Ui.RED);
-                input.setText("✗ Incorrecto");
-                handler.postDelayed(() -> {
-                    input.setTextColor(Ui.TEXT);
-                    render();
-                }, 900);
-                return;
-            }
-            if (res == 2) {
-                showDone();
-                return;
-            }
+            cancelRecognizer();
+            if (showResult(s.submit(value), value)) return;
         } else if (typed.length() < 6) {
             typed.append(k);
         }
         render();
+    }
+
+    /** @return true si ya se manejó la pantalla */
+    private boolean showResult(int res, int value) {
+        if (res == 0) {
+            input.setTextColor(Ui.RED);
+            input.setText("✗ " + value + " no es");
+            handler.postDelayed(() -> {
+                input.setTextColor(Ui.TEXT);
+                render();
+            }, 1200);
+            return true;
+        }
+        if (res == 2) {
+            showDone();
+            return true;
+        }
+        return false;
+    }
+
+    // ---------- Voz → número ----------
+
+    private boolean hasMic() {
+        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                && SpeechRecognizer.isRecognitionAvailable(this);
+    }
+
+    private String language() {
+        String lang = Locale.getDefault().getLanguage();
+        return "es".equals(lang) ? Locale.getDefault().toLanguageTag() : "es-US";
+    }
+
+    private void startRecognizer() {
+        if (closed || !resumed) return;
+        try {
+            if (recognizer == null) {
+                recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+                recognizer.setRecognitionListener(new RecognitionListener() {
+                    @Override
+                    public void onReadyForSpeech(Bundle params) {
+                    }
+
+                    @Override
+                    public void onBeginningOfSpeech() {
+                    }
+
+                    @Override
+                    public void onRmsChanged(float rmsdB) {
+                    }
+
+                    @Override
+                    public void onBufferReceived(byte[] buffer) {
+                    }
+
+                    @Override
+                    public void onEndOfSpeech() {
+                    }
+
+                    @Override
+                    public void onError(int error) {
+                        deliver(null);
+                    }
+
+                    @Override
+                    public void onResults(Bundle results) {
+                        deliver(results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION));
+                    }
+
+                    @Override
+                    public void onPartialResults(Bundle partialResults) {
+                    }
+
+                    @Override
+                    public void onEvent(int eventType, Bundle params) {
+                    }
+                });
+            }
+            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language());
+            i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
+            i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
+            recognizer.startListening(i);
+        } catch (Exception e) {
+            deliver(null);
+        }
+    }
+
+    private void cancelRecognizer() {
+        if (recognizer != null) {
+            try {
+                recognizer.cancel();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void deliver(ArrayList<String> heard) {
+        AlarmService s = AlarmService.instance;
+        if (s == null || !s.listening) return;
+        int res = s.onListenEnded(heard);
+        Integer said = null;
+        if (heard != null) for (String h : heard) {
+            said = Numeros.parse(h);
+            if (said != null) break;
+        }
+        if (res >= 0 && showResult(res, said == null ? 0 : said)) return;
+        render();
+    }
+
+    @Override
+    public boolean canListen() {
+        return resumed && !closed && hasMic();
+    }
+
+    @Override
+    public void onListen() {
+        runOnUiThread(this::startRecognizer);
+    }
+
+    @Override
+    public void onCancelListen() {
+        runOnUiThread(this::cancelRecognizer);
     }
 
     private void render() {

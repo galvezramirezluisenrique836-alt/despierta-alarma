@@ -104,17 +104,29 @@ public class MainActivity extends Activity {
         root.addView(voice, Ui.matchWrap(this, 10));
 
         TextView tip = Ui.text(this,
-                "Consejo: si la voz no habla en español, entra a Ajustes de voz, elige \"Speech Services by Google\" "
-                        + "e instala el idioma Español. Sube el volumen de alarma del celular.",
+                "Para que la voz te hable sin internet: Ajustes de voz → \"Speech Services by Google\" → instala Español.\n"
+                        + "Para responder hablando sin internet: app Google → Configuración → Voz → "
+                        + "Reconocimiento de voz sin conexión → descarga Español.",
                 13, Ui.MUTED, false);
         root.addView(tip, Ui.matchWrap(this, 14));
 
         setContentView(sv);
 
+        java.util.List<String> ask = new java.util.ArrayList<>();
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+            ask.add(Manifest.permission.POST_NOTIFICATIONS);
         }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            ask.add(Manifest.permission.RECORD_AUDIO);
+        }
+        if (!ask.isEmpty()) requestPermissions(ask.toArray(new String[0]), 1);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        renderWarnings();
     }
 
     @Override
@@ -160,6 +172,11 @@ public class MainActivity extends Activity {
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             addWarning("Sin permiso de notificaciones la alarma no puede mostrarse.", "Permitir notificaciones",
                     () -> requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1));
+        }
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            addWarning("Sin micrófono no podrás responder las cuentas hablando.", "Permitir micrófono",
+                    () -> requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 2));
         }
 
         if (Build.VERSION.SDK_INT >= 34) {

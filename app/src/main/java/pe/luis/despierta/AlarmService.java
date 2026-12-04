@@ -24,6 +24,7 @@ import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 
 import java.util.Calendar;
+import java.util.List;
 import java.util.Locale;
 import java.util.Random;
 
@@ -36,6 +37,12 @@ public class AlarmService extends Service implements TextToSpeech.OnInitListener
     public interface Listener {
         void onUpdate();
         void onFinished();
+        /** ¿La pantalla está visible y hay micrófono disponible? */
+        boolean canListen();
+        /** Empezar a escuchar la respuesta hablada. */
+        void onListen();
+        /** Cortar la escucha (se acabó el tiempo). */
+        void onCancelListen();
     }
 
     static AlarmService instance;
@@ -69,6 +76,8 @@ public class AlarmService extends Service implements TextToSpeech.OnInitListener
     private int answer;
     private int speakCount;
     String lastMessage = "";
+    boolean listening;
+    private int failedListens;
 
     private static final String[] FRASES = {
             "Hoy es un buen día para avanzar.",
@@ -92,6 +101,13 @@ public class AlarmService extends Service implements TextToSpeech.OnInitListener
     };
 
     private final Runnable stopRunnable = this::stopAll;
+
+    private final Runnable listenTimeout = () -> {
+        if (!listening) return;
+        Listener l = listener;
+        if (l != null) l.onCancelListen();
+        onListenEnded(null);
+    };
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -118,7 +134,7 @@ public class AlarmService extends Service implements TextToSpeech.OnInitListener
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "despierta:alarma");
         wakeLock.acquire(MAX_RING_MS + 60_000L);
 
-        total = (kind == Scheduler.KIND_CHECK) ? 1 : Math.max(1, Math.min(3, difficulty + 1));
+        total = (kind == Scheduler.KIND_CHECK) ? 1 : (difficulty >= 2 ? 3 : 2);
         solved = 0;
         newQuestion();
         lastMessage = "Resuelve para apagar la alarma";
@@ -304,9 +320,77 @@ public class AlarmService extends Service implements TextToSpeech.OnInitListener
             return;
         }
         if (finishing) return;
-        setPlayerVolume(1f);
         handler.removeCallbacks(nagRunnable);
+        Listener l = listener;
+        if (l != null && l.canListen() && failedListens < 3) {
+            startListening();
+            return;
+        }
+        setPlayerVolume(1f);
         handler.postDelayed(nagRunnable, 9000);
+    }
+
+    // ---------- Escucha de la respuesta hablada ----------
+
+    private void startListening() {
+        Listener l = listener;
+        if (l == null || finishing) return;
+        listening = true;
+        setPlayerVolume(0f);
+        lastMessage = "🎤 Te escucho… di el número";
+        notifyListener();
+        handler.removeCallbacks(listenTimeout);
+        handler.postDelayed(listenTimeout, 10000);
+        l.onListen();
+    }
+
+    /** Botón "Hablar" de la pantalla: callar la voz y escuchar ya. */
+    void requestListen() {
+        if (finishing || listening) return;
+        if (tts != null) {
+            try {
+                tts.stop();
+            } catch (Exception ignored) {
+            }
+        }
+        handler.removeCallbacks(nagRunnable);
+        failedListens = 0;
+        startListening();
+    }
+
+    /**
+     * Resultado del reconocimiento de voz.
+     * @return -1 = no se entendió, 0 = incorrecto, 1 = correcto y faltan, 2 = apagada
+     */
+    int onListenEnded(List<String> heard) {
+        if (!listening) return -1;
+        listening = false;
+        handler.removeCallbacks(listenTimeout);
+        if (finishing) return 2;
+        Integer first = null;
+        boolean right = false;
+        if (heard != null) {
+            for (String h : heard) {
+                Integer n = Numeros.parse(h);
+                if (n == null) continue;
+                if (first == null) first = n;
+                if (n == answer) right = true;
+            }
+        }
+        if (first == null) {
+            failedListens++;
+            setPlayerVolume(1f);
+            if (heard == null || heard.isEmpty()) {
+                lastMessage = "No te escuché. Responde con el teclado o toca 🎤";
+                notifyListener();
+                handler.postDelayed(nagRunnable, 6000);
+            } else {
+                say("No te entendí. Dime solo el número. ¿Cuánto es " + questionSpoken + "?", "nag");
+            }
+            return -1;
+        }
+        failedListens = 0;
+        return submit(right ? answer : first);
     }
 
     private String horaHablada() {
@@ -350,42 +434,87 @@ public class AlarmService extends Service implements TextToSpeech.OnInitListener
         return lo + rnd.nextInt(hi - lo + 1);
     }
 
+    private void setQ(int ans, String text, String spoken) {
+        answer = ans;
+        questionText = text;
+        questionSpoken = spoken;
+    }
+
+    /**
+     * Fácil: sumas simples. Media: operaciones de dos pasos moderadas.
+     * Difícil: multiplicaciones de dos cifras, divisiones y operaciones combinadas.
+     */
     private void newQuestion() {
         int d = (kind == Scheduler.KIND_CHECK) ? 0 : difficulty;
         int a, b, c;
         if (d <= 0) {
-            a = r(11, 49);
-            b = r(11, 49);
-            answer = a + b;
-            questionText = a + " + " + b;
-            questionSpoken = a + " más " + b;
+            a = r(3, 19);
+            b = r(2, 15);
+            setQ(a + b, a + " + " + b, a + " más " + b);
         } else if (d == 1) {
-            if (rnd.nextBoolean()) {
-                a = r(6, 19);
-                b = r(3, 9);
-                answer = a * b;
-                questionText = a + " × " + b;
-                questionSpoken = a + " por " + b;
-            } else {
-                a = r(120, 480);
-                b = r(25, 99);
-                answer = a - b;
-                questionText = a + " − " + b;
-                questionSpoken = a + " menos " + b;
+            switch (rnd.nextInt(4)) {
+                case 0:
+                    a = r(12, 25);
+                    b = r(3, 7);
+                    setQ(a * b, a + " × " + b, a + " por " + b);
+                    break;
+                case 1:
+                    a = r(120, 300);
+                    b = r(25, 95);
+                    setQ(a - b, a + " − " + b, a + " menos " + b);
+                    break;
+                case 2:
+                    a = r(15, 60);
+                    b = r(12, 45);
+                    c = r(3, 9);
+                    setQ(a + b + c, a + " + " + b + " + " + c, a + " más " + b + " más " + c);
+                    break;
+                default:
+                    a = r(4, 9);
+                    b = r(3, 8);
+                    c = r(5, 20);
+                    setQ(a * b + c, a + " × " + b + " + " + c, a + " por " + b + ", más " + c);
+                    break;
             }
         } else {
-            a = r(12, 29);
-            b = r(3, 9);
-            c = r(11, 99);
-            answer = a * b + c;
-            questionText = a + " × " + b + " + " + c;
-            questionSpoken = a + " por " + b + ", más " + c;
+            switch (rnd.nextInt(4)) {
+                case 0:
+                    a = r(13, 39);
+                    b = r(11, 19);
+                    setQ(a * b, a + " × " + b, a + " por " + b);
+                    break;
+                case 1:
+                    b = r(6, 9);
+                    c = r(24, 99);
+                    a = b * c;
+                    setQ(c, a + " ÷ " + b, a + " dividido entre " + b);
+                    break;
+                case 2:
+                    a = r(18, 39);
+                    b = r(6, 9);
+                    c = r(25, 99);
+                    setQ(a * b - c, a + " × " + b + " − " + c, a + " por " + b + ", menos " + c);
+                    break;
+                default:
+                    a = r(12, 35);
+                    b = r(14, 48);
+                    c = r(3, 7);
+                    setQ((a + b) * c, "(" + a + " + " + b + ") × " + c,
+                            a + " más " + b + ", todo por " + c);
+                    break;
+            }
         }
     }
 
     /** @return 0 = incorrecto, 1 = correcto y faltan preguntas, 2 = alarma apagada */
     int submit(int value) {
         if (finishing) return 2;
+        if (listening) {
+            listening = false;
+            handler.removeCallbacks(listenTimeout);
+            Listener l = listener;
+            if (l != null) l.onCancelListen();
+        }
         if (value != answer) {
             say("No, esa no es. Otra vez: ¿cuánto es " + questionSpoken + "?", "nag");
             return 0;
