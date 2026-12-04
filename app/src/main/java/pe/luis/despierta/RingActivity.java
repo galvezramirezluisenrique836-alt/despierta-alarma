@@ -17,6 +17,10 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.json.JSONObject;
+import org.vosk.Recognizer;
+import org.vosk.android.SpeechService;
+
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -31,6 +35,8 @@ public class RingActivity extends Activity implements AlarmService.Listener {
     private boolean closed;
     private boolean resumed;
     private SpeechRecognizer recognizer;
+    private SpeechService voskService;
+    private Recognizer voskRecognizer;
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -118,6 +124,7 @@ public class RingActivity extends Activity implements AlarmService.Listener {
         root.addView(mic, Ui.matchWrap(this, 10));
 
         setContentView(root);
+        VoskEngine.prepare(this, null);
     }
 
     @Override
@@ -209,7 +216,79 @@ public class RingActivity extends Activity implements AlarmService.Listener {
 
     private boolean hasMic() {
         return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                && SpeechRecognizer.isRecognitionAvailable(this);
+                && (VoskEngine.ready() || SpeechRecognizer.isRecognitionAvailable(this));
+    }
+
+    /** Escucha con el modelo offline incluido en la app. */
+    private boolean startVosk() {
+        if (!VoskEngine.ready()) return false;
+        try {
+            stopVosk();
+            voskRecognizer = new Recognizer(VoskEngine.model(), 16000.0f, VoskEngine.GRAMMAR);
+            voskService = new SpeechService(voskRecognizer, 16000.0f);
+            voskService.startListening(new org.vosk.android.RecognitionListener() {
+                @Override
+                public void onPartialResult(String hypothesis) {
+                }
+
+                @Override
+                public void onResult(String hypothesis) {
+                    voskText(hypothesis);
+                }
+
+                @Override
+                public void onFinalResult(String hypothesis) {
+                    voskText(hypothesis);
+                }
+
+                @Override
+                public void onError(Exception exception) {
+                    stopVosk();
+                    deliver(null);
+                }
+
+                @Override
+                public void onTimeout() {
+                    stopVosk();
+                    deliver(null);
+                }
+            }, 9000);
+            return true;
+        } catch (Exception e) {
+            stopVosk();
+            return false;
+        }
+    }
+
+    private void voskText(String json) {
+        String text = "";
+        try {
+            text = new JSONObject(json).optString("text", "").replace("[unk]", "").trim();
+        } catch (Exception ignored) {
+        }
+        if (text.isEmpty()) return; // silencio: sigue escuchando hasta el tiempo límite
+        stopVosk();
+        ArrayList<String> list = new ArrayList<>();
+        list.add(text);
+        deliver(list);
+    }
+
+    private void stopVosk() {
+        if (voskService != null) {
+            try {
+                voskService.stop();
+                voskService.shutdown();
+            } catch (Exception ignored) {
+            }
+            voskService = null;
+        }
+        if (voskRecognizer != null) {
+            try {
+                voskRecognizer.close();
+            } catch (Exception ignored) {
+            }
+            voskRecognizer = null;
+        }
     }
 
     private String language() {
@@ -219,6 +298,7 @@ public class RingActivity extends Activity implements AlarmService.Listener {
 
     private void startRecognizer() {
         if (closed || !resumed) return;
+        if (startVosk()) return;
         try {
             if (recognizer == null) {
                 recognizer = SpeechRecognizer.createSpeechRecognizer(this);
@@ -275,6 +355,7 @@ public class RingActivity extends Activity implements AlarmService.Listener {
     }
 
     private void cancelRecognizer() {
+        stopVosk();
         if (recognizer != null) {
             try {
                 recognizer.cancel();

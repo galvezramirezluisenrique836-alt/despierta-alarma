@@ -28,6 +28,7 @@ public class MainActivity extends Activity {
 
     private LinearLayout warnBox;
     private LinearLayout listBox;
+    private TextView voiceStatus;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -71,6 +72,9 @@ public class MainActivity extends Activity {
         });
         root.addView(name, Ui.matchWrap(this, 0));
 
+        voiceStatus = Ui.text(this, "🎤 Preparando reconocimiento de voz sin internet…", 14, Ui.MUTED, false);
+        root.addView(voiceStatus, Ui.matchWrap(this, 10));
+
         warnBox = new LinearLayout(this);
         warnBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(warnBox, Ui.matchWrap(this, 8));
@@ -104,9 +108,8 @@ public class MainActivity extends Activity {
         root.addView(voice, Ui.matchWrap(this, 10));
 
         TextView tip = Ui.text(this,
-                "Para que la voz te hable sin internet: Ajustes de voz → \"Speech Services by Google\" → instala Español.\n"
-                        + "Para responder hablando sin internet: app Google → Configuración → Voz → "
-                        + "Reconocimiento de voz sin conexión → descarga Español.",
+                "El reconocimiento de tus respuestas ya viene incluido y funciona sin internet. "
+                        + "Si la voz que te habla no sale en español: Ajustes de voz → \"Speech Services by Google\" → instala Español.",
                 13, Ui.MUTED, false);
         root.addView(tip, Ui.matchWrap(this, 14));
 
@@ -121,6 +124,16 @@ public class MainActivity extends Activity {
             ask.add(Manifest.permission.RECORD_AUDIO);
         }
         if (!ask.isEmpty()) requestPermissions(ask.toArray(new String[0]), 1);
+
+        VoskEngine.prepare(this, () -> {
+            if (VoskEngine.ready()) {
+                voiceStatus.setText("🎤 Reconocimiento de voz sin internet: listo ✅");
+                voiceStatus.setTextColor(Ui.GREEN);
+            } else {
+                voiceStatus.setText("🎤 Voz offline no disponible (" + VoskEngine.error() + "). Se usará la de Google.");
+                voiceStatus.setTextColor(Ui.RED);
+            }
+        });
     }
 
     @Override
