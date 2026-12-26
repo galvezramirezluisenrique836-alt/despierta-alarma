@@ -15,6 +15,7 @@ public class Alarm {
     public boolean enabled = true;
     public int difficulty = 1;   // 0 fácil, 1 media, 2 difícil
     public int checkMinutes = 5; // 0 = sin comprobación
+    public int steps = 30;       // pasos a caminar para apagarla (0 = no)
     public String label = "";
 
     static final String[] DAY_SHORT = {"L", "M", "X", "J", "V", "S", "D"};
@@ -28,6 +29,7 @@ public class Alarm {
         o.put("enabled", enabled);
         o.put("difficulty", difficulty);
         o.put("checkMinutes", checkMinutes);
+        o.put("steps", steps);
         o.put("label", label);
         return o;
     }
@@ -41,6 +43,7 @@ public class Alarm {
         a.enabled = o.optBoolean("enabled", true);
         a.difficulty = o.optInt("difficulty", 1);
         a.checkMinutes = o.optInt("checkMinutes", 5);
+        a.steps = o.optInt("steps", 30);
         a.label = o.optString("label", "");
         return a;
     }

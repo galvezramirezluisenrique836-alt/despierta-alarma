@@ -22,6 +22,8 @@ public class EditActivity extends Activity {
     private RadioButton[] checkButtons;
     private static final int[] CHECK_VALUES = {0, 5, 10};
     private EditText label;
+    private RadioButton[] stepButtons;
+    private static final int[] STEP_VALUES = {0, 20, 30, 50};
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -117,6 +119,26 @@ public class EditActivity extends Activity {
         checkButtons[ci].setChecked(true);
         root.addView(cg);
 
+        // Pasos
+        root.addView(Ui.text(this, "Pasos que debes caminar para apagarla (después de las cuentas)", 14, Ui.MUTED,
+                false), Ui.matchWrap(this, 14));
+        RadioGroup sg = new RadioGroup(this);
+        sg.setOrientation(RadioGroup.HORIZONTAL);
+        String[] sn = {"No", "20", "30", "50"};
+        stepButtons = new RadioButton[4];
+        for (int i = 0; i < 4; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setText(sn[i]);
+            rb.setTextColor(Ui.TEXT);
+            rb.setTextSize(16);
+            sg.addView(rb);
+            stepButtons[i] = rb;
+        }
+        int si = 2;
+        for (int i = 0; i < STEP_VALUES.length; i++) if (STEP_VALUES[i] == alarm.steps) si = i;
+        stepButtons[si].setChecked(true);
+        root.addView(sg);
+
         // Nota
         root.addView(Ui.text(this, "Nota que te dirá la voz (opcional)", 14, Ui.MUTED, false), Ui.matchWrap(this, 14));
         label = new EditText(this);
@@ -158,6 +180,7 @@ public class EditActivity extends Activity {
         alarm.enabled = true;
         for (int i = 0; i < 3; i++) if (diffButtons[i].isChecked()) alarm.difficulty = i;
         for (int i = 0; i < 3; i++) if (checkButtons[i].isChecked()) alarm.checkMinutes = CHECK_VALUES[i];
+        for (int i = 0; i < 4; i++) if (stepButtons[i].isChecked()) alarm.steps = STEP_VALUES[i];
         alarm.label = label.getText().toString().trim();
         Store.put(this, alarm);
         Scheduler.schedule(this, alarm);

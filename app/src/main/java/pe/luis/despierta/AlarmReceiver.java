@@ -12,6 +12,7 @@ public class AlarmReceiver extends BroadcastReceiver {
         int kind = intent.getIntExtra("kind", Scheduler.KIND_NORMAL);
         int diff = intent.getIntExtra("diff", 1);
         int check = intent.getIntExtra("check", 0);
+        int steps = intent.getIntExtra("steps", 0);
         String label = "";
 
         if (kind == Scheduler.KIND_NORMAL) {
@@ -19,6 +20,7 @@ public class AlarmReceiver extends BroadcastReceiver {
             if (a == null || !a.enabled) return;
             diff = a.difficulty;
             check = a.checkMinutes;
+            steps = a.steps;
             label = a.label;
             if (a.days == 0) {
                 a.enabled = false;
@@ -32,6 +34,7 @@ public class AlarmReceiver extends BroadcastReceiver {
         s.putExtra("kind", kind);
         s.putExtra("diff", diff);
         s.putExtra("check", check);
+        s.putExtra("steps", steps);
         s.putExtra("label", label);
         context.startForegroundService(s);
     }

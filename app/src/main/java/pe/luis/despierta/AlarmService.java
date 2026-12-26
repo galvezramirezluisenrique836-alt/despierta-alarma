@@ -5,7 +5,13 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
@@ -77,6 +83,15 @@ public class AlarmService extends Service implements TextToSpeech.OnInitListener
     private int speakCount;
     String lastMessage = "";
     boolean listening;
+    int stepsRequired;
+    int stepsDone;
+    boolean stepPhase;
+    private float baseVolume = 1f;
+    private SensorManager sensorManager;
+    private SensorEventListener stepListener;
+    private float accelFiltered = SensorManager.GRAVITY_EARTH;
+    private boolean accelAbove;
+    private long lastStepMs;
     private int failedListens;
 
     private static final String[] FRASES = {
@@ -124,6 +139,7 @@ public class AlarmService extends Service implements TextToSpeech.OnInitListener
             kind = intent.getIntExtra("kind", Scheduler.KIND_NORMAL);
             difficulty = intent.getIntExtra("diff", 1);
             checkMinutes = intent.getIntExtra("check", 0);
+            stepsRequired = Math.max(0, intent.getIntExtra("steps", 0));
             String l = intent.getStringExtra("label");
             label = l == null ? "" : l.trim();
         }
@@ -321,12 +337,17 @@ public class AlarmService extends Service implements TextToSpeech.OnInitListener
         }
         if (finishing) return;
         handler.removeCallbacks(nagRunnable);
+        if (stepPhase) {
+            setPlayerVolume(baseVolume);
+            handler.postDelayed(nagRunnable, 15000);
+            return;
+        }
         Listener l = listener;
         if (l != null && l.canListen() && failedListens < 3) {
             startListening();
             return;
         }
-        setPlayerVolume(1f);
+        setPlayerVolume(baseVolume);
         handler.postDelayed(nagRunnable, 9000);
     }
 
@@ -406,6 +427,12 @@ public class AlarmService extends Service implements TextToSpeech.OnInitListener
 
     private String nagText() {
         String name = Store.getName(this);
+        if (stepPhase) {
+            int faltan = Math.max(0, stepsRequired - stepsDone);
+            String[] n = {"Camina, " + name + ". ", "No te acuestes, " + name + ". ", "Sigue caminando. ",
+                    "Sal de la cama, " + name + ". "};
+            return n[rnd.nextInt(n.length)] + "Te faltan " + faltan + " pasos.";
+        }
         String q = "¿Cuánto es " + questionSpoken + "?";
         speakCount++;
         if (speakCount == 1) {
@@ -525,12 +552,111 @@ public class AlarmService extends Service implements TextToSpeech.OnInitListener
             say("Bien. Ahora la siguiente: ¿cuánto es " + questionSpoken + "?", "nag");
             return 1;
         }
+        if (stepsRequired > 0 && !stepPhase) {
+            startStepPhase();
+            return 1;
+        }
+        finishAlarm();
+        return 2;
+    }
+
+    // ---------- Fase de pasos: hay que levantarse y caminar ----------
+
+    private void startStepPhase() {
+        stepPhase = true;
+        stepsDone = 0;
+        baseVolume = 0.45f;
+        setPlayerVolume(baseVolume);
+        registerSteps();
+        String name = Store.getName(this);
+        say("Muy bien " + name + ". Ahora levántate y camina " + stepsRequired
+                + " pasos. No me apago hasta que camines.", "nag");
+    }
+
+    private void registerSteps() {
+        sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
+        if (sensorManager == null) return;
+        Sensor detector = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR);
+        boolean allowed = Build.VERSION.SDK_INT < 29
+                || checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED;
+        if (detector != null && allowed) {
+            stepListener = new SensorEventListener() {
+                @Override
+                public void onSensorChanged(SensorEvent e) {
+                    onStep();
+                }
+
+                @Override
+                public void onAccuracyChanged(Sensor sensor, int accuracy) {
+                }
+            };
+            sensorManager.registerListener(stepListener, detector, SensorManager.SENSOR_DELAY_FASTEST, 0);
+            return;
+        }
+        // Respaldo: detectar pasos con el acelerómetro (picos de la aceleración al caminar).
+        Sensor acc = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        if (acc == null) {
+            stepsDone = stepsRequired; // sin sensores: no bloquear la alarma
+            handler.post(this::onStep);
+            return;
+        }
+        stepListener = new SensorEventListener() {
+            @Override
+            public void onSensorChanged(SensorEvent e) {
+                float x = e.values[0], y = e.values[1], z = e.values[2];
+                float m = (float) Math.sqrt(x * x + y * y + z * z);
+                accelFiltered = accelFiltered * 0.8f + m * 0.2f;
+                long now = System.currentTimeMillis();
+                if (!accelAbove && accelFiltered > SensorManager.GRAVITY_EARTH + 1.6f) {
+                    accelAbove = true;
+                    if (now - lastStepMs > 320) {
+                        lastStepMs = now;
+                        onStep();
+                    }
+                } else if (accelAbove && accelFiltered < SensorManager.GRAVITY_EARTH + 0.4f) {
+                    accelAbove = false;
+                }
+            }
+
+            @Override
+            public void onAccuracyChanged(Sensor sensor, int accuracy) {
+            }
+        };
+        sensorManager.registerListener(stepListener, acc, SensorManager.SENSOR_DELAY_GAME);
+    }
+
+    private void unregisterSteps() {
+        if (sensorManager != null && stepListener != null) {
+            try {
+                sensorManager.unregisterListener(stepListener);
+            } catch (Exception ignored) {
+            }
+        }
+        stepListener = null;
+    }
+
+    private void onStep() {
+        if (finishing || !stepPhase) return;
+        if (stepsDone < stepsRequired) stepsDone++;
+        int faltan = stepsRequired - stepsDone;
+        notifyListener();
+        if (faltan <= 0) {
+            unregisterSteps();
+            finishAlarm();
+        } else if (faltan == 10 && stepsRequired > 15) {
+            say("Bien, te faltan diez pasos.", "nag");
+        }
+    }
+
+    private void finishAlarm() {
+        if (finishing) return;
         finishing = true;
+        unregisterSteps();
         stopSound();
         String name = Store.getName(this);
         String msg;
         if (kind == Scheduler.KIND_NORMAL && checkMinutes > 0) {
-            Scheduler.scheduleCheck(this, checkMinutes);
+            Scheduler.scheduleCheck(this, checkMinutes, stepsRequired);
             msg = "Listo " + name + ", ya estás despierto. En " + checkMinutes
                     + " minutos te vuelvo a llamar para comprobar que sigues de pie.";
         } else if (kind == Scheduler.KIND_CHECK) {
@@ -539,7 +665,7 @@ public class AlarmService extends Service implements TextToSpeech.OnInitListener
             msg = "Listo " + name + ". Que tengas un gran día.";
         }
         say(msg, "fin");
-        return 2;
+        notifyListener();
     }
 
     private void notifyListener() {
@@ -559,6 +685,7 @@ public class AlarmService extends Service implements TextToSpeech.OnInitListener
         cleaned = true;
         finishing = true;
         handler.removeCallbacksAndMessages(null);
+        unregisterSteps();
         stopSound();
         if (tts != null) {
             try {

@@ -16,12 +16,18 @@ public class Scheduler {
     static final int REQ_TEST = 100001;
 
     private static PendingIntent receiverIntent(Context c, int requestCode, int id, int kind, int diff, int check) {
+        return receiverIntent(c, requestCode, id, kind, diff, check, 0);
+    }
+
+    private static PendingIntent receiverIntent(Context c, int requestCode, int id, int kind, int diff, int check,
+                                                int steps) {
         Intent i = new Intent(c, AlarmReceiver.class);
         i.setAction("pe.luis.despierta.ALARM_" + requestCode);
         i.putExtra("id", id);
         i.putExtra("kind", kind);
         i.putExtra("diff", diff);
         i.putExtra("check", check);
+        i.putExtra("steps", steps);
         return PendingIntent.getBroadcast(c, requestCode, i,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
@@ -63,13 +69,13 @@ public class Scheduler {
         for (Alarm a : Store.load(c)) schedule(c, a);
     }
 
-    public static void scheduleCheck(Context c, int minutes) {
+    public static void scheduleCheck(Context c, int minutes, int steps) {
         long when = System.currentTimeMillis() + minutes * 60_000L;
-        setAt(c, when, receiverIntent(c, REQ_CHECK, -1, KIND_CHECK, 0, 0));
+        setAt(c, when, receiverIntent(c, REQ_CHECK, -1, KIND_CHECK, 0, 0, steps));
     }
 
-    public static void scheduleTest(Context c, int seconds, int diff) {
+    public static void scheduleTest(Context c, int seconds, int diff, int steps) {
         long when = System.currentTimeMillis() + seconds * 1000L;
-        setAt(c, when, receiverIntent(c, REQ_TEST, -2, KIND_TEST, diff, 0));
+        setAt(c, when, receiverIntent(c, REQ_TEST, -2, KIND_TEST, diff, 0, steps));
     }
 }

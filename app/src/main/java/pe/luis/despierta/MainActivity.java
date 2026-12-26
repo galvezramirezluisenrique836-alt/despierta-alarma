@@ -90,8 +90,9 @@ public class MainActivity extends Activity {
 
         Button test = Ui.button(this, "Probar: sonar en 20 segundos", Ui.CARD, Ui.TEXT);
         test.setOnClickListener(v -> {
-            Scheduler.scheduleTest(this, 20, 1);
-            Toast.makeText(this, "Bloquea el celular y espera 20 segundos", Toast.LENGTH_LONG).show();
+            Scheduler.scheduleTest(this, 20, 1, 10);
+            Toast.makeText(this, "Bloquea el celular y espera 20 segundos (prueba con 10 pasos)",
+                    Toast.LENGTH_LONG).show();
         });
         root.addView(test, Ui.matchWrap(this, 10));
 
@@ -122,6 +123,10 @@ public class MainActivity extends Activity {
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             ask.add(Manifest.permission.RECORD_AUDIO);
+        }
+        if (Build.VERSION.SDK_INT >= 29
+                && checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
+            ask.add(Manifest.permission.ACTIVITY_RECOGNITION);
         }
         if (!ask.isEmpty()) requestPermissions(ask.toArray(new String[0]), 1);
 
@@ -243,6 +248,7 @@ public class MainActivity extends Activity {
             left.setOrientation(LinearLayout.VERTICAL);
             left.addView(Ui.text(this, a.timeText(), 34, a.enabled ? Ui.TEXT : Ui.MUTED, true));
             String sub = a.daysText() + " · " + Alarm.difficultyText(a.difficulty)
+                    + (a.steps > 0 ? " · " + a.steps + " pasos" : "")
                     + (a.checkMinutes > 0 ? " · comprueba a los " + a.checkMinutes + " min" : "");
             if (a.enabled) sub += "\nSuena " + inText(a.nextTrigger(System.currentTimeMillis()));
             if (!a.label.trim().isEmpty()) sub += "\n“" + a.label.trim() + "”";

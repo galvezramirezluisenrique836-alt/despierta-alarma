@@ -32,6 +32,8 @@ public class RingActivity extends Activity implements AlarmService.Listener {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final StringBuilder typed = new StringBuilder();
     private TextView clock, progress, question, input, spoken;
+    private LinearLayout pad;
+    private Button mic;
     private boolean closed;
     private boolean resumed;
     private SpeechRecognizer recognizer;
@@ -89,7 +91,7 @@ public class RingActivity extends Activity implements AlarmService.Listener {
         root.addView(spoken, Ui.matchWrap(this, 10));
 
         String[][] keys = {{"1", "2", "3"}, {"4", "5", "6"}, {"7", "8", "9"}, {"⌫", "0", "OK"}};
-        LinearLayout pad = new LinearLayout(this);
+        pad = new LinearLayout(this);
         pad.setOrientation(LinearLayout.VERTICAL);
         for (String[] row : keys) {
             LinearLayout r = new LinearLayout(this);
@@ -107,7 +109,7 @@ public class RingActivity extends Activity implements AlarmService.Listener {
         LinearLayout.LayoutParams padLp = Ui.matchWrap(this, 12);
         root.addView(pad, padLp);
 
-        Button mic = Ui.button(this, "🎤  Responder hablando", Ui.ACCENT, Ui.BG);
+        mic = Ui.button(this, "🎤  Responder hablando", Ui.ACCENT, Ui.BG);
         mic.setTextSize(20);
         mic.setOnClickListener(v -> {
             AlarmService s = AlarmService.instance;
@@ -399,6 +401,17 @@ public class RingActivity extends Activity implements AlarmService.Listener {
             showDone();
             return;
         }
+        if (s.stepPhase) {
+            pad.setVisibility(android.view.View.GONE);
+            mic.setVisibility(android.view.View.GONE);
+            progress.setText("¡Arriba! Camina para apagar la alarma");
+            question.setText("🚶 " + s.stepsDone + " / " + s.stepsRequired);
+            input.setText("Faltan " + Math.max(0, s.stepsRequired - s.stepsDone) + " pasos");
+            spoken.setText(s.lastMessage);
+            return;
+        }
+        pad.setVisibility(android.view.View.VISIBLE);
+        mic.setVisibility(android.view.View.VISIBLE);
         progress.setText("Pregunta " + Math.min(s.solved + 1, s.total) + " de " + s.total);
         question.setText(s.questionText + " = ?");
         input.setText(typed.length() == 0 ? "_" : typed.toString());
